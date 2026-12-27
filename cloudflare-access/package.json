@@ -8,6 +8,7 @@
 	"license": "MIT",
 	"type": "module",
 	"exports": {
+		"./contract": "./contract.ts",
 		"./contract.server": "./contract.server.ts"
 	},
 	"engines": {
