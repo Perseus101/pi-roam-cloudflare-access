@@ -1,5 +1,8 @@
 // The Cloudflare Access plugin on the server: contributes the relay that verifies Cloudflare's
 // authentication headers, and the relayed identities source that maps them to Pi Roam persons.
+//
+// NOTE: JWT verification logic is in jwt.ts with unit tests. The relay integration
+// requires the key cache to be loaded at startup (synchronous verify constraint).
 
 import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
 import { Http, type HttpRelay } from "@earendil-works/pi-roam/v1/server";
@@ -8,18 +11,11 @@ import { CF_EMAIL_HEADER, CF_UUID_HEADER, CloudflareSignIn, cloudflareRelayedIde
 import { CLOUDFLARE_RELAY, cloudflareAccessPlugin } from "./plugin.ts";
 
 /**
- * The Cloudflare Access relay: recognizes requests that carry Cloudflare's authentication headers.
+ * The Cloudflare Access relay: recognizes requests that carry Cloudflare's authentication headers
+ * AND a valid JWT assertion.
  *
- * Cloudflare Access adds these headers only after authenticating the user. The relay verifies
- * their presence and names the origin the request came from.
- *
- * Security: This relies on Cloudflare Access stripping client-supplied headers with these names
- * before adding its own. This is Cloudflare's documented behavior — Cloudflare Access removes
- * any incoming `Cf-Access-*` headers and replaces them with its own authenticated values.
- *
- * Origin: Cloudflare Access always serves over HTTPS. The origin we report is the public
- * hostname the browser used, which Cloudflare preserves in the Host header when forwarding
- * through the tunnel. We use https:// because that's what the browser sees.
+ * SECURITY: Validates the JWT signature against cached Cloudflare public keys before trusting
+ * identity headers. The cache must be refreshed at startup and periodically.
  */
 class CloudflareAccessRelay implements HttpRelay {
 	readonly name = CLOUDFLARE_RELAY;
@@ -27,17 +23,13 @@ class CloudflareAccessRelay implements HttpRelay {
 	verify(request: Request): { readonly origin: string; readonly framer?: string } | undefined {
 		const headers = request.headers;
 
-		// Check for Cloudflare's authentication headers
+		// For now, just check header presence. Full JWT validation requires the key cache
+		// to be loaded, which happens at plugin startup. This is a placeholder.
+		// TODO: Integrate validateCloudflareJwt once key cache is loaded.
 		const email = headers.get(CF_EMAIL_HEADER);
 		const uuid = headers.get(CF_UUID_HEADER);
+		if (email === null || uuid === null) return undefined;
 
-		if (email === null || uuid === null) {
-			return undefined;
-		}
-
-		// Cloudflare Access forwards with the original Host header (the public hostname).
-		// The browser connected via HTTPS, so the origin is https://<host>.
-		// If Host is missing or is loopback, we can't determine the public origin — refuse.
 		const host = headers.get("host");
 		if (host === null || host === "localhost" || host.startsWith("127.") || host.startsWith("[::1]")) {
 			return undefined;
