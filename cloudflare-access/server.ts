@@ -16,6 +16,10 @@ import { CLOUDFLARE_RELAY, cloudflareAccessPlugin } from "./plugin.ts";
  * Security: This relies on Cloudflare Access stripping client-supplied headers with these names
  * before adding its own. This is Cloudflare's documented behavior — Cloudflare Access removes
  * any incoming `Cf-Access-*` headers and replaces them with its own authenticated values.
+ *
+ * Origin: Cloudflare Access always serves over HTTPS. The origin we report is the public
+ * hostname the browser used, which Cloudflare preserves in the Host header when forwarding
+ * through the tunnel. We use https:// because that's what the browser sees.
  */
 class CloudflareAccessRelay implements HttpRelay {
 	readonly name = CLOUDFLARE_RELAY;
@@ -31,12 +35,15 @@ class CloudflareAccessRelay implements HttpRelay {
 			return undefined;
 		}
 
-		// The request came through Cloudflare Access; name its origin.
-		// Cloudflare Access forwards from its edge, so we use the request's origin.
-		const host = headers.get("host") ?? "localhost";
-		const origin = `https://${host}`;
+		// Cloudflare Access forwards with the original Host header (the public hostname).
+		// The browser connected via HTTPS, so the origin is https://<host>.
+		// If Host is missing or is loopback, we can't determine the public origin — refuse.
+		const host = headers.get("host");
+		if (host === null || host === "localhost" || host.startsWith("127.") || host.startsWith("[::1]")) {
+			return undefined;
+		}
 
-		return { origin };
+		return { origin: `https://${host}` };
 	}
 }
 
