@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "colin.cloudflare-access",
+	"version": "0.1.0",
+	"title": "Cloudflare Access",
+	"description": "Cloudflare Access authentication integration for Pi Roam",
+	"icon": "lock",
+	"requires": ["pi.sign-in"]
+}
