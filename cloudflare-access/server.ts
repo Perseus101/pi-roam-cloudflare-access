@@ -4,31 +4,14 @@
 // The JWT verifier is loaded at plugin startup from the configuration document.
 // If the verifier isn't loaded (no config, fetch failed), all relayed requests are rejected.
 
-import { contribute, defineFacet, obj, str } from "@earendil-works/pi-roam/v1";
-import { Http, type HttpRelay } from "@earendil-works/pi-roam/v1/server";
+import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
+import { Http, type HttpRelay, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { RelayedIdentities, SignInProviders } from "@earendil-works/pi-roam/v1/server/sign-in";
+import { CloudflareAccessConfig } from "./contract.ts";
 import { CF_EMAIL_HEADER, CF_UUID_HEADER, CloudflareSignIn, cloudflareRelayedIdentities } from "./contract.server.ts";
 import { createCloudflareJwtVerifier, extractJwt, type JwtVerifier } from "./jwt.ts";
 import { CLOUDFLARE_RELAY, cloudflareAccessPlugin } from "./plugin.ts";
-
-/** The stored configuration: team domain and audience tag. */
-const ConfigDoc = cloudflareAccessPlugin.document("config", {
-	schema: obj({ teamDomain: str(), audience: str() }),
-	version: 1,
-	persist: true,
-	checkpointWhen: () => true,
-	initial: () => ({ teamDomain: "", audience: "" }),
-});
-
-/** The configuration store, served on the host. */
-export const CloudflareConfigStore = cloudflareAccessPlugin.local("config-store", {
-	version: 1,
-	params: {},
-	members: {
-		teamDomain: str(),
-		audience: str(),
-	},
-});
+import { CloudflareConfigStore, serveConfigStore } from "./store.ts";
 
 /** The JWT verifier, loaded at plugin startup. Undefined if not yet loaded or config missing. */
 let jwtVerifier: JwtVerifier | undefined;
@@ -74,14 +57,19 @@ class CloudflareAccessRelay implements HttpRelay {
 }
 
 export default defineFacet((host) => {
-	// Serve the config store and load the verifier at startup
-	host.serve(CloudflareConfigStore, (_params, self) => {
-		const doc = self.document(ConfigDoc);
+	serveConfigStore(host);
 
-		// Load verifier on live (startup)
+	// Load the JWT verifier at startup from the configuration
+	const VerifierLoader = cloudflareAccessPlugin.local("verifier-loader", {
+		version: 1,
+		params: {},
+		members: {},
+	});
+	host.serve(VerifierLoader, (_params, self) => {
+		const store = self.get(CloudflareConfigStore, {});
 		self.onLive(async (_ctx) => {
-			const teamDomain = doc.value.teamDomain;
-			const audience = doc.value.audience;
+			const teamDomain = store.teamDomain.value;
+			const audience = store.audience.value;
 			if (teamDomain && audience) {
 				try {
 					jwtVerifier = await createCloudflareJwtVerifier({ teamDomain, audience });
@@ -91,11 +79,19 @@ export default defineFacet((host) => {
 				}
 			}
 		});
+		return {};
+	});
 
-		return {
-			teamDomain: self.derive([doc], ([{ teamDomain }]) => teamDomain),
-			audience: self.derive([doc], ([{ audience }]) => audience),
-		};
+	// Register the thing server for CloudflareAccessConfig
+	thingServer(host, CloudflareAccessConfig, {
+		implement: ({ self }) => {
+			const store = self.get(CloudflareConfigStore, {});
+			return {
+				teamDomain: () => store.teamDomain,
+				audience: () => store.audience,
+				set: (input, ctx) => store.set(input, ctx),
+			};
+		},
 	});
 
 	// Contribute the relay so Chord admits Cloudflare-forwarded requests

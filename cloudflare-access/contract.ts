@@ -1,7 +1,7 @@
 // The Cloudflare Access plugin's contract: configuration kind for team domain and audience.
 // This appears in Pi Roam's Settings UI.
 
-import { method, obj, str } from "@earendil-works/pi-roam/v1";
+import { method, obj, str, viewer } from "@earendil-works/pi-roam/v1";
 import { messages } from "./messages.ts";
 import { cloudflareAccessPlugin } from "./plugin.ts";
 
@@ -34,11 +34,11 @@ export const CloudflareAccessConfig = cloudflareAccessPlugin.thing("config", {
 		audience: str(),
 	},
 	methods: {
-		/** Updates the configuration. */
-		set: method(ConfigInput),
+		/** Updates the configuration and returns the updated values. */
+		set: method(ConfigInput, ConfigInput),
 	},
 	ticks: {
-		read: { label: messages.message("tickRead"), gives: ["teamDomain", "audience"] },
+		read: { label: messages.message("tickRead"), gives: ["teamDomain", "audience"], atLeast: viewer },
 		edit: { label: messages.message("tickEdit"), gives: ["read", "set"] },
 	},
 });

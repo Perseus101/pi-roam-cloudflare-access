@@ -17,6 +17,11 @@ export const messages = cloudflareAccessPlugin.messages({
 		teamDomainHint: "Your Cloudflare Access team domain (e.g., https://your-team.cloudflareaccess.com)",
 		audience: "Audience (AUD) Tag",
 		audienceHint: "The Application Audience tag from your Access application",
+		settingsHelp: "Configure Cloudflare Access authentication. A plugin reload is required after saving changes.",
+		invalidDomain: "Team domain must start with https://",
+		invalidAudience: "Audience tag cannot be empty",
+		save: "Save",
+		reloadNote: "Changes take effect after reloading the plugin.",
 	},
 	de: {
 		plugin: "Cloudflare Access",
@@ -31,5 +36,11 @@ export const messages = cloudflareAccessPlugin.messages({
 		teamDomainHint: "Ihre Cloudflare Access Team-Domain (z.B. https://your-team.cloudflareaccess.com)",
 		audience: "Audience (AUD) Tag",
 		audienceHint: "Der Application Audience Tag Ihrer Access-Anwendung",
+		settingsHelp:
+			"Cloudflare Access Authentifizierung konfigurieren. Ein Plugin-Neuladen ist nach dem Speichern erforderlich.",
+		invalidDomain: "Team-Domain muss mit https:// beginnen",
+		invalidAudience: "Audience Tag darf nicht leer sein",
+		save: "Speichern",
+		reloadNote: "Änderungen werden nach dem Neuladen des Plugins wirksam.",
 	},
 });
