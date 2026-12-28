@@ -20,17 +20,17 @@ sequenceDiagram
         User->>CF: GET https://piroam.moore.one (with cookie)
     end
     CF->>CF: Validate token & add headers
-    Note over CF: Adds Cf-Access-Authenticated-User-Email<br/>Cf-Access-Authenticated-User-Uuid
+    Note over CF: Adds Cf-Access-Jwt-Assertion<br/>Cf-Access-Authenticated-User-Email
     CF->>Tunnel: Forward request + headers
-    Tunnel->>PiRoam: Forward to localhost:8799
+    Tunnel->>PiRoam: Forward to localhost:8799<br/>Host: localhost:8799, X-Forwarded-Host: piroam.moore.one
 
     Note over PiRoam,Plugin: Pi Roam processes request
-    PiRoam->>Plugin: HttpRelay.verify() checks headers
+    PiRoam->>Plugin: HttpRelay.verify() checks the JWT and that the email is its own
     Plugin->>PiRoam: Request marked as "relayed" provenance
     PiRoam->>PiRoam: Route request to sign-in handler
 
     alt User needs to sign in
-        PiRoam->>User: Redirect to /_pi-roam/sign-in/cloudflare/
+        Note over User: Opens /_pi-roam/sign-in/cloudflare/ (no redirect yet)
         User->>PiRoam: GET /_pi-roam/sign-in/cloudflare/
         PiRoam->>Plugin: identityOf(request) reads CF headers
         Plugin->>PiRoam: Returns { kind: "identity", provider: "cloudflare", subject: "user@email.com" }
@@ -54,10 +54,11 @@ sequenceDiagram
    - If not, redirects to the identity provider (Google/GitHub/etc.)
    - After IdP auth, sets a Cloudflare access token
 3. **Cloudflare forwards** the request through the tunnel to Pi Roam, adding headers:
+   - `Cf-Access-Jwt-Assertion: <signed JWT>`
    - `Cf-Access-Authenticated-User-Email: user@example.com`
-   - `Cf-Access-Authenticated-User-Uuid: <uuid>`
-4. **Pi Roam's Chord layer** admits the request and marks it as "relayed" provenance (because the plugin's `HttpRelay.verify()` recognized the Cloudflare headers)
-5. **If the user needs to sign in**, Pi Roam redirects to `/_pi-roam/sign-in/cloudflare/`
+   - `X-Forwarded-Host: piroam.moore.one`, with `Host` rewritten to `localhost:8799` (`httpHostHeader`)
+4. **Pi Roam's Chord layer** admits the request and marks it as "relayed" provenance (because the plugin's `HttpRelay.verify()` verified the JWT and that the email header is the token's)
+5. **If the user needs to sign in**, they open `/_pi-roam/sign-in/cloudflare/` (nothing redirects there yet)
 6. **The plugin's `identityOf()`** reads the Cloudflare headers and returns an identity: `{ provider: "cloudflare", subject: "user@example.com" }`
 7. **Pi Roam looks up** whether a person exists with that identity
    - If yes and they have a role → issue a sign-in token

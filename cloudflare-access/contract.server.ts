@@ -6,14 +6,10 @@ import type { RelayedIdentity, RelayedIdentitySource, SignInProvider } from "@ea
 import { CLOUDFLARE_RELAY, CLOUDFLARE_SIGN_IN_PROVIDER } from "./plugin.ts";
 
 /**
- * The Cloudflare Access headers Cloudflare adds to authenticated requests:
- * - `Cf-Access-Authenticated-User-Email`: the user's email address
- * - `Cf-Access-Authenticated-User-Uuid`: the user's UUID
- * - `Cf-Access-Authenticated-User-Uuid`: a unique identifier for the user
+ * The header Cloudflare Access names the authenticated user's email in. The only identity header it documents besides
+ * the JWT, and unsigned: the relay admits a request only when it matches the JWT's email.
  */
 export const CF_EMAIL_HEADER = "cf-access-authenticated-user-email";
-export const CF_UUID_HEADER = "cf-access-authenticated-user-uuid";
-export const CF_IDENTITY_HEADER = "cf-access-authenticated-user-identity";
 
 /**
  * The sign-in provider for Cloudflare Access users. Its routes are served under
@@ -26,12 +22,8 @@ export const CloudflareSignIn: SignInProvider = {
 };
 
 /**
- * The Cloudflare Access relay: verifies requests that carry Cloudflare's authentication headers.
- * Cloudflare Access adds these headers only after authenticating the user, so their presence
- * indicates a verified request.
- *
- * Security note: This relies on Cloudflare Access stripping any client-supplied headers with
- * these names before adding its own. This is Cloudflare's documented behavior.
+ * Who stands behind `request`: the user its email header names, on a request this plugin's relay verified (its JWT
+ * is valid and issued to that email); no one on any other.
  */
 export function cloudflareIdentityOf(request: HttpRequest): RelayedIdentity | undefined {
 	// Only respond to requests that Cloudflare verified (provenance kind "relayed")
@@ -40,14 +32,11 @@ export function cloudflareIdentityOf(request: HttpRequest): RelayedIdentity | un
 	}
 
 	const email = request.headers.get(CF_EMAIL_HEADER);
-	const uuid = request.headers.get(CF_UUID_HEADER);
-
-	if (email === null || uuid === null) {
+	if (email === null) {
 		return undefined;
 	}
 
 	// Use the email as the subject (stable identifier from Cloudflare)
-	// The UUID can be used as an alternative if email is not available
 	const subject = email.toLowerCase();
 
 	return {
