@@ -11,7 +11,6 @@ import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
-import { CF_EMAIL_HEADER } from "../contract.server.ts";
 import { CF_JWT_HEADER } from "../jwt.ts";
 import { ACCESS_LOGOUT } from "../plugin.ts";
 import { accessToken, type SigningKey } from "./cloudflare-stand-in.ts";
@@ -21,8 +20,15 @@ export const LOGGED_OUT = "You have been logged out of Access";
 export interface Edge {
 	/** Its origin: a browser resolves every name under `localhost` to this machine. */
 	readonly origin: string;
+	/** The host name and port the browser asks for, to allow in Pi. */
+	readonly host: string;
+	/** Where Pi listens. */
+	piPort: number;
+	/** Whom the Access session is of. */
+	email: string;
+	delays: Delays;
 	/** Every request that reached it, in order. */
-	readonly requests: readonly string[];
+	readonly requests: string[];
 	/** Whether the browser's Access session lives. */
 	session: boolean;
 	close(): Promise<void>;
@@ -36,25 +42,26 @@ export interface Delays {
 	readonly logout: number;
 }
 
-export async function startEdge(piPort: number, key: SigningKey, email: string, delays: Delays): Promise<Edge> {
+export async function startEdge(key: SigningKey): Promise<Edge> {
 	const { cert, privateKey } = await certificate();
 	const requests: string[] = [];
 	const sockets = new Set<Duplex>();
 	const server = createServer({ cert, key: privateKey });
 	const forwarded = (req: IncomingMessage): IncomingHttpHeaders => ({
 		...req.headers,
-		host: `localhost:${piPort}`,
 		"x-forwarded-for": "203.0.113.9",
-		"x-forwarded-host": req.headers.host,
 		"x-forwarded-proto": "https",
-		[CF_JWT_HEADER]: accessToken(key, { email }),
-		[CF_EMAIL_HEADER]: email,
+		[CF_JWT_HEADER]: accessToken(key, { email: edge.email }),
 	});
 	const toPi = (req: IncomingMessage) =>
-		request({ host: "127.0.0.1", port: piPort, path: req.url, method: req.method, headers: forwarded(req) });
+		request({ host: "127.0.0.1", port: edge.piPort, path: req.url, method: req.method, headers: forwarded(req) });
 
-	const edge = {
+	const edge: { -readonly [K in keyof Edge]: Edge[K] } = {
 		origin: "",
+		host: "",
+		piPort: 0,
+		email: "",
+		delays: { edge: 0, tunnel: 0, logout: 0 },
 		requests,
 		session: true,
 		close: async () => {
@@ -68,9 +75,9 @@ export async function startEdge(piPort: number, key: SigningKey, email: string, 
 	});
 	server.on("request", async (req, res) => {
 		requests.push(`${req.method} ${req.url}`);
-		await sleep(delays.edge);
+		await sleep(edge.delays.edge);
 		if (req.url === ACCESS_LOGOUT) {
-			await sleep(delays.logout);
+			await sleep(edge.delays.logout);
 			edge.session = false;
 			res.setHeader("content-type", "text/html").end(`<title>Access</title><p>${LOGGED_OUT}</p>`);
 			return;
@@ -80,7 +87,7 @@ export async function startEdge(piPort: number, key: SigningKey, email: string, 
 			res.writeHead(302, { location: "https://login.invalid/" }).end();
 			return;
 		}
-		await sleep(delays.tunnel);
+		await sleep(edge.delays.tunnel);
 		const up = toPi(req);
 		up.on("response", (answer) => {
 			res.writeHead(answer.statusCode ?? 502, answer.headers);
@@ -114,7 +121,8 @@ export async function startEdge(piPort: number, key: SigningKey, email: string, 
 		up.end();
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	edge.origin = `https://piroam.localhost:${(server.address() as AddressInfo).port}`;
+	edge.host = `piroam.localhost:${(server.address() as AddressInfo).port}`;
+	edge.origin = `https://${edge.host}`;
 	return edge;
 }
 

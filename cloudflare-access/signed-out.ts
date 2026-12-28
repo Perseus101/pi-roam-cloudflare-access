@@ -2,18 +2,17 @@
 // opened goes to the sign-in route, which signs them in and brings them back to it. A tab that was signed in until now
 // goes to Cloudflare's logout instead.
 //
-// That tab was signed out, here or in another tab, and must not sign itself in again. Signing out already leaves to the
-// logout, but it also ends the page's link, and the page reloads as soon as its reconnect is refused: before a slow
-// logout answered, that reload replaces it, and lands here.
+// That tab was signed out, here or in another tab, and must not sign itself in again: with the Access session still
+// alive, signing out would do nothing.
 //
-// It goes only when the route answers this visitor's request (Pi Roam refuses it on one the relay did not verify), so a
+// It goes only when the route answers this visitor's request (it refuses one without a valid Access token), so a
 // page reached another way stays as it is. Someone with no access stays on the route's page, which says whom to ask.
 
 import { PAGE_SIGN_IN_STORAGE } from "@earendil-works/pi-roam/v1";
 import type { PageHeadScript } from "@earendil-works/pi-roam/v1/server";
 import { ACCESS_LOGOUT, SIGN_IN_ROUTE } from "./plugin.ts";
 
-/** On loopback it doesn't ask: no tunnel is there, and the refusal would only show up in the console. */
+/** On loopback it doesn't ask: no Access is there, and the refusal would only show up in the console. */
 export const signedOutScript: PageHeadScript = {
 	when: "signedOut",
 	source: `(() => {

@@ -3,9 +3,7 @@
 // Cloudflare Access includes a JWT in the Cf-Access-Jwt-Assertion header.
 // The origin MUST validate this JWT's signature before trusting any identity headers.
 //
-// fast-jwt provides synchronous verification, which fits Pi Roam's synchronous
-// HttpRelay.verify() constraint. Keys are fetched asynchronously at startup
-// and cached; verification itself is synchronous.
+// Keys are fetched at startup and cached; verification itself asks no one.
 //
 // Based on Cloudflare's official example:
 // https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/
