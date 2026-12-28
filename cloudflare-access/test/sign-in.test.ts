@@ -10,14 +10,14 @@ import { SignInFlow, SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { person, type TestServer, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { CF_EMAIL_HEADER } from "../contract.server.ts";
 import { CF_JWT_HEADER } from "../jwt.ts";
-import { CLOUDFLARE_SIGN_IN_PROVIDER } from "../plugin.ts";
+import { CLOUDFLARE_SIGN_IN_PROVIDER, SIGN_IN_ROUTE } from "../plugin.ts";
+import { signedOutScript } from "../signed-out.ts";
 import { CloudflareConfigStore } from "../store.ts";
 import { AUDIENCE, accessToken, signingKey, stubCerts, TEAM_DOMAIN } from "./cloudflare-stand-in.ts";
 import { type StagedPlugin, stagePlugin } from "./staged-plugin.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const PUBLIC_HOST = "piroam.example.com";
-const SIGN_IN_PATH = `/_pi-roam/sign-in/${CLOUDFLARE_SIGN_IN_PROVIDER}/`;
 const key = signingKey();
 
 type Headers = Readonly<Record<string, string | undefined>>;
@@ -41,11 +41,11 @@ function forwarded(server: TestServer, changes: Headers = {}): Headers {
 	};
 }
 
-/** Posts to `path`, the plugin's sign-in route by default. `node:http`, since `fetch` sends no `Host` of the caller's. */
-function post(server: TestServer, headers: Headers, path = SIGN_IN_PATH, sentBody = ""): Promise<Answer> {
+/** Requests `path`. `node:http`, since `fetch` sends no `Host` of the caller's. */
+function send(server: TestServer, method: string, path: string, headers: Headers, sentBody = ""): Promise<Answer> {
 	const sent = Object.fromEntries(Object.entries(headers).filter(([, value]) => value !== undefined));
 	return new Promise((resolve, reject) => {
-		const req = request({ host: "127.0.0.1", port: server.port, path, method: "POST", headers: sent }, (res) => {
+		const req = request({ host: "127.0.0.1", port: server.port, path, method, headers: sent }, (res) => {
 			let body = "";
 			res.setEncoding("utf8");
 			res.on("data", (chunk) => {
@@ -57,6 +57,11 @@ function post(server: TestServer, headers: Headers, path = SIGN_IN_PATH, sentBod
 		req.on("error", reject);
 		req.end(sentBody);
 	});
+}
+
+/** Posts to `path`, the plugin's sign-in route by default. */
+function post(server: TestServer, headers: Headers, path = SIGN_IN_ROUTE, body = ""): Promise<Answer> {
+	return send(server, "POST", path, headers, body);
 }
 
 /** Whom the token in `answer` authenticates. */
@@ -197,6 +202,23 @@ describe("signing in through Cloudflare Access", () => {
 		const dave = await signedInAs(server, joined);
 		assert.equal((await things.person(dave, context))?.name, "Dave");
 		assert.equal(await signedInAs(server, await signIn(as("dave@example.com"))), dave);
+	});
+
+	it("takes a signed-out page to the sign-in route", async () => {
+		const navigation = { origin: undefined };
+		const page = await send(server, "GET", "/", forwarded(server, navigation));
+		assert.equal(page.status, 200);
+		assert.ok(page.body.includes(JSON.stringify(signedOutScript.source).replaceAll("<", "\\u003c")));
+		// What the script asks before it goes: answered through the tunnel only.
+		assert.equal((await send(server, "GET", SIGN_IN_ROUTE, forwarded(server, navigation))).status, 200);
+		assert.equal((await send(server, "GET", SIGN_IN_ROUTE, { host: `localhost:${server.port}` })).status, 403);
+	});
+
+	it("signs out of Cloudflare Access too, and ends the token", async () => {
+		const { token } = JSON.parse((await signIn()).body);
+		const signOut = () => post(server, forwarded(server, { authorization: `Bearer ${token}` }), "/_pi-roam/sign-out");
+		assert.deepEqual(JSON.parse((await signOut()).body), { leave: "/cdn-cgi/access/logout" });
+		assert.equal((await signOut()).status, 401);
 	});
 
 	it("honours the token for its own person alone", async () => {

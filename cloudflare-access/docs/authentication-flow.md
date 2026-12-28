@@ -30,7 +30,7 @@ sequenceDiagram
     PiRoam->>PiRoam: Route request to sign-in handler
 
     alt User needs to sign in
-        Note over User: Opens /_pi-roam/sign-in/cloudflare/ (no redirect yet)
+        PiRoam->>User: Signed-out page, whose script opens /_pi-roam/sign-in/cloudflare/
         User->>PiRoam: GET /_pi-roam/sign-in/cloudflare/
         PiRoam->>Plugin: identityOf(request) reads CF headers
         Plugin->>PiRoam: Returns { kind: "identity", provider: "cloudflare", subject: "user@email.com" }
@@ -58,7 +58,7 @@ sequenceDiagram
    - `Cf-Access-Authenticated-User-Email: user@example.com`
    - `X-Forwarded-Host: piroam.moore.one`, with `Host` rewritten to `localhost:8799` (`httpHostHeader`)
 4. **Pi Roam's Chord layer** admits the request and marks it as "relayed" provenance (because the plugin's `HttpRelay.verify()` verified the JWT and that the email header is the token's)
-5. **If the user needs to sign in**, they open `/_pi-roam/sign-in/cloudflare/` (nothing redirects there yet)
+5. **If the user needs to sign in**, the plugin's script on the signed-out page (`signed-out.ts`) takes them to `/_pi-roam/sign-in/cloudflare/`
 6. **The plugin's `identityOf()`** reads the Cloudflare headers and returns an identity: `{ provider: "cloudflare", subject: "user@example.com" }`
 7. **Pi Roam looks up** whether a person exists with that identity
    - If yes and they have a role → issue a sign-in token
@@ -68,6 +68,7 @@ sequenceDiagram
 
 - **New users don't auto-create accounts** — they need to be invited first (like Radius)
 - The plugin maps Cloudflare's email to a Pi Roam person via the `SignInFlow` system
+- Signing out ends the token, then leaves to `/cdn-cgi/access/logout`, which ends the Cloudflare Access session
 - Once signed in, the token is stored in `localStorage` and subsequent requests use it
 
 ## Components

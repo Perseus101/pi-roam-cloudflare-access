@@ -5,12 +5,13 @@
 // If the verifier isn't loaded (no config, fetch failed), all relayed requests are rejected.
 
 import { type Context, contribute, defineFacet, sleep, withCancel } from "@earendil-works/pi-roam/v1";
-import { Http, type HttpRelay, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { Http, type HttpRelay, PageHeadScripts, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { RelayedIdentities, SignInProviders } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { CF_EMAIL_HEADER, CloudflareSignIn, cloudflareRelayedIdentities } from "./contract.server.ts";
 import { CloudflareAccessConfig } from "./contract.ts";
 import { createCloudflareJwtVerifier, extractJwt, type JwtVerifier } from "./jwt.ts";
 import { CLOUDFLARE_RELAY, cloudflareAccessPlugin } from "./plugin.ts";
+import { signedOutScript } from "./signed-out.ts";
 import { CloudflareConfigStore, serveConfigStore } from "./store.ts";
 
 /** How often to refresh the JWT verifier (1 hour). Cloudflare rotates keys periodically. */
@@ -21,10 +22,6 @@ let jwtVerifier: JwtVerifier | undefined;
 
 /**
  * The public origin the browser is at, from `X-Forwarded-Host`; `undefined` without one that is a plain host name.
- *
- * Pi Roam asks relays only about requests whose `Host` is a loopback name, so the tunnel rewrites `Host`
- * (`httpHostHeader`); cloudflared then sets `X-Forwarded-Host` to the host name the browser asked for, replacing any
- * the client sent.
  */
 function publicOrigin(headers: Headers): string | undefined {
 	const host = headers.get("x-forwarded-host");
@@ -37,8 +34,7 @@ function publicOrigin(headers: Headers): string | undefined {
  * The Cloudflare Access relay: recognizes requests that carry a valid Cloudflare Access JWT
  * and authentication headers.
  *
- * SECURITY: Validates the JWT before trusting any identity header, and requires the email header to name the
- * token's own user: the header alone is unsigned, so a valid token must not vouch for someone else's email.
+ * SECURITY: Validates the JWT and checks the claimed email matches the `CF_EMAIL_HEADER` value.
  * If the verifier isn't loaded, all requests are rejected.
  */
 class CloudflareAccessRelay implements HttpRelay {
@@ -152,9 +148,10 @@ export default defineFacet((host) => {
 		self.contribute(Http, { relays: [relay] });
 	});
 
-	// Contribute the sign-in provider and relayed identities
+	// Contribute the sign-in provider, the relayed identities and the script that takes signed-out pages to the route
 	contribute(host, cloudflareAccessPlugin.id("sign-in"), (self) => {
 		self.contribute(SignInProviders, CloudflareSignIn);
 		self.contribute(RelayedIdentities, cloudflareRelayedIdentities());
+		self.contribute(PageHeadScripts, signedOutScript);
 	});
 });

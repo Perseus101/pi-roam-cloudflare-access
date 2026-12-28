@@ -45,8 +45,11 @@ Make sure your Cloudflare Access policy requires authentication for the hostname
 - **The first time**, a person opens a Pi Roam invite link at the public hostname. That gives them their Cloudflare
   email as their identity. The owner too: at the public hostname the machine's owner is not recognized, so invite
   yourself.
-- **In a new browser** after that, open `https://piroam.yourdomain.com/_pi-roam/sign-in/cloudflare/`. The start page
-  does not lead there by itself yet: it shows "Signed out".
+- **In a new browser** after that, open any page of `https://piroam.yourdomain.com`: it signs them in and comes back to
+  that page.
+- **Signing out** ends the Pi Roam sign-in and the application's Cloudflare Access session
+  (`/cdn-cgi/access/logout`). Your team's or identity provider's own session may live on, and sign them in again without
+  asking when they come back.
 
 ## Installation
 

@@ -11,3 +11,6 @@ export const CLOUDFLARE_RELAY = "colin.cloudflare-access";
 
 /** The sign-in provider's name (the route prefix under `/_pi-roam/sign-in/`). */
 export const CLOUDFLARE_SIGN_IN_PROVIDER = "cloudflare";
+
+/** The sign-in route's path, under the provider's name: its page signs in the person behind the request. */
+export const SIGN_IN_ROUTE = "/_pi-roam/sign-in/cloudflare/";
