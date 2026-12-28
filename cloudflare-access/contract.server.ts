@@ -68,7 +68,7 @@ export function cloudflareRelayedIdentities(): RelayedIdentitySource {
 		leave: "/_pi-roam/sign-in/cloudflare/",
 		identityOf: cloudflareIdentityOf,
 		joined: async () => {
-			// No special handling needed for Cloudflare Access
+			console.log("[Cloudflare Access] Joined");
 		},
 	};
 }

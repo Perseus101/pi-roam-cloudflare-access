@@ -70,13 +70,17 @@ export default defineFacet((host) => {
 		self.onLive(async (_ctx) => {
 			const teamDomain = store.teamDomain.value;
 			const audience = store.audience.value;
+			console.log(`[Cloudflare Access] Verifier loader: teamDomain="${teamDomain}", audience="${audience}"`);
 			if (teamDomain && audience) {
 				try {
 					jwtVerifier = await createCloudflareJwtVerifier({ teamDomain, audience });
+					console.log(`[Cloudflare Access] JWT verifier created successfully for ${teamDomain}`);
 				} catch (error) {
 					console.error("Cloudflare Access: failed to load JWT verifier:", error);
 					jwtVerifier = undefined;
 				}
+			} else {
+				console.log("[Cloudflare Access] Config values are empty - verifier not created");
 			}
 		});
 		return {};
