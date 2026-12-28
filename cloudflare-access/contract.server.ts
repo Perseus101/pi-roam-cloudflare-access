@@ -3,7 +3,7 @@
 
 import type { HttpRequest } from "@earendil-works/pi-roam/v1/server";
 import type { RelayedIdentity, RelayedIdentitySource, SignInProvider } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { CLOUDFLARE_RELAY, CLOUDFLARE_SIGN_IN_PROVIDER } from "./plugin.ts";
+import { ACCESS_LOGOUT, CLOUDFLARE_RELAY, CLOUDFLARE_SIGN_IN_PROVIDER } from "./plugin.ts";
 
 // The Cloudflare Access headers Cloudflare adds to authenticated requests
 export const CF_EMAIL_HEADER = "cf-access-authenticated-user-email";
@@ -50,7 +50,7 @@ export function cloudflareRelayedIdentities(): RelayedIdentitySource {
 	return {
 		relay: CLOUDFLARE_RELAY,
 		route: CLOUDFLARE_SIGN_IN_PROVIDER,
-		leave: "/cdn-cgi/access/logout",
+		leave: ACCESS_LOGOUT,
 		identityOf: cloudflareIdentityOf,
 		joined: async () => {
 			console.log("[Cloudflare Access] Joined");

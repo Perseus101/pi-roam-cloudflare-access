@@ -14,3 +14,6 @@ export const CLOUDFLARE_SIGN_IN_PROVIDER = "cloudflare";
 
 /** The sign-in route's path, under the provider's name: its page signs in the person behind the request. */
 export const SIGN_IN_ROUTE = "/_pi-roam/sign-in/cloudflare/";
+
+/** Cloudflare Access's own sign-out, at every application's host name: it ends the browser's session there. */
+export const ACCESS_LOGOUT = "/cdn-cgi/access/logout";
