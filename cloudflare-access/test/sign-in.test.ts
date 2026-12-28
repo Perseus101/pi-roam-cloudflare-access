@@ -5,12 +5,12 @@ import assert from "node:assert/strict";
 import { request } from "node:http";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context, defineFacet, type PersonId } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, defineFacet, type PersonId, SIGN_OUT_PATH } from "@earendil-works/pi-roam/v1";
 import { Http } from "@earendil-works/pi-roam/v1/server";
 import { SignInFlow, SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { owner, person, type TestServer, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { CF_JWT_HEADER } from "../jwt.ts";
-import { CLOUDFLARE_SIGN_IN_PROVIDER, SIGN_IN_ROUTE } from "../plugin.ts";
+import { ACCESS_LOGOUT, CLOUDFLARE_SIGN_IN_PROVIDER, SIGN_IN_ROUTE } from "../plugin.ts";
 import { signedOutScript } from "../signed-out.ts";
 import { CloudflareConfigStore } from "../store.ts";
 import { AUDIENCE, accessToken, signingKey, stubCerts, TEAM_DOMAIN } from "./cloudflare-stand-in.ts";
@@ -22,7 +22,7 @@ const EMAIL_HEADER = "cf-access-authenticated-user-email";
 const key = signingKey();
 
 type Headers = Readonly<Record<string, string | undefined>>;
-type Answer = { readonly status: number | undefined; readonly body: string };
+type Answer = { readonly status: number | undefined; readonly body: string; readonly location?: string | undefined };
 
 /**
  * The headers of the request Ann's browser posts at the public host name, as the tunnel forwards it (its `Host` as the
@@ -51,7 +51,7 @@ function send(server: TestServer, method: string, path: string, headers: Headers
 			res.on("data", (chunk) => {
 				body += chunk;
 			});
-			res.on("end", () => resolve({ status: res.statusCode, body }));
+			res.on("end", () => resolve({ status: res.statusCode, body, location: res.headers.location }));
 			res.on("error", reject);
 		});
 		req.on("error", reject);
@@ -70,7 +70,7 @@ async function signedInAs(server: TestServer, answer: Answer): Promise<PersonId>
 
 /** The request proved no one (not the 403 that tells a known caller whom to ask). */
 function assertRefused(answer: Answer): void {
-	assert.deepEqual(answer, { status: 403, body: "Forbidden" });
+	assert.deepEqual([answer.status, answer.body], [403, "Forbidden"]);
 }
 
 /** The person `email` signs in as, `undefined` when no one has it. */
@@ -224,11 +224,39 @@ describe("signing in through Cloudflare Access", () => {
 		assert.equal((await send(server, "GET", SIGN_IN_ROUTE, forwarded({ origin: undefined }))).status, 200);
 	});
 
-	it("ends the token at a sign-out", async () => {
-		const { token } = JSON.parse((await signIn()).body);
-		const signOut = () => send(server, "POST", "/_pi-roam/sign-out", forwarded({ authorization: `Bearer ${token}` }));
-		assert.equal((await signOut()).status, 204);
+	it("signs out of Access too, and lets that session in no more", async () => {
+		// One Access session: the same token in each request.
+		const session = as("bob@example.com");
+		const opens = (path: string, changes: Headers = session) =>
+			send(server, "GET", path, forwarded({ origin: undefined, ...changes }));
+		const { token } = JSON.parse((await signIn(session)).body);
+		const signOut = () =>
+			send(server, "POST", SIGN_OUT_PATH, forwarded({ ...session, authorization: `Bearer ${token}` }));
+		assert.equal((await opens("/")).status, 200);
+
+		const out = await signOut();
+		assert.equal(out.status, 200);
+		assert.deepEqual(JSON.parse(out.body), { leave: ACCESS_LOGOUT });
 		assert.equal((await signOut()).status, 401);
+
+		for (const path of ["/", "/w/some-workspace?x=1"]) {
+			const page = await opens(path);
+			assert.deepEqual([page.status, page.location], [302, ACCESS_LOGOUT]);
+		}
+		assertRefused(await opens(SIGN_IN_ROUTE));
+		assertRefused(await signIn(session));
+
+		// Someone else's session, and the next one of the same person.
+		assert.equal((await opens("/", as("ann@example.com"))).status, 200);
+		const next = { [CF_JWT_HEADER]: accessToken(key, { email: "bob@example.com", expiresIn: 7_200_000 }) };
+		assert.equal((await opens("/", next)).status, 200);
+		assert.equal(await signedInAs(server, await signIn(next)), bob);
+	});
+
+	it("leaves a sign-out without an Access session as it is", async () => {
+		const { token } = JSON.parse((await signIn()).body);
+		const headers = { [CF_JWT_HEADER]: undefined, authorization: `Bearer ${token}` };
+		assert.equal((await send(server, "POST", SIGN_OUT_PATH, forwarded(headers))).status, 204);
 	});
 
 	it("reported no errors", () => {

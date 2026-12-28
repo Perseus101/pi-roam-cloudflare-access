@@ -1,5 +1,5 @@
 // The Cloudflare Access plugin on the server: contributes the sign-in provider that signs in whom Cloudflare Access
-// authenticated (`sign-in.ts`), and serves its configuration.
+// authenticated (`sign-in.ts`), signs them out of Access too (`sign-out.ts`), and serves its configuration.
 //
 // The JWT verifier is loaded at plugin startup from the configuration document and refreshed periodically.
 // If the verifier isn't loaded (no config, fetch failed), the provider refuses everyone.
@@ -7,10 +7,12 @@
 import { type Context, contribute, defineFacet, sleep, withCancel } from "@earendil-works/pi-roam/v1";
 import { Http, PageHeadScripts, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { SignInProviders } from "@earendil-works/pi-roam/v1/server/sign-in";
+import { EndedSessions } from "./access.ts";
 import { CloudflareAccessConfig } from "./contract.ts";
 import { createCloudflareJwtVerifier, type JwtVerifier } from "./jwt.ts";
 import { cloudflareAccessPlugin } from "./plugin.ts";
 import { cloudflareSignIn, SIGN_IN_PAGE_CSP } from "./sign-in.ts";
+import { signOutWraps } from "./sign-out.ts";
 import { signedOutScript } from "./signed-out.ts";
 import { CloudflareConfigStore, serveConfigStore } from "./store.ts";
 
@@ -19,6 +21,9 @@ const REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 
 /** The JWT verifier, loaded at plugin startup. Undefined if not yet loaded or config missing. */
 let jwtVerifier: JwtVerifier | undefined;
+
+/** The Access sessions signed out of here. */
+const endedSessions = new EndedSessions();
 
 export default defineFacet((host) => {
 	serveConfigStore(host);
@@ -94,13 +99,13 @@ export default defineFacet((host) => {
 		},
 	});
 
-	// Contribute the sign-in provider, and the script that takes signed-out pages to it
+	// Contribute the sign-in provider, the script that takes signed-out pages to it, and the sign-out
 	contribute(host, cloudflareAccessPlugin.id("sign-in"), (self) => {
 		self.contribute(
 			SignInProviders,
-			cloudflareSignIn(() => jwtVerifier),
+			cloudflareSignIn(() => jwtVerifier, endedSessions),
 		);
-		self.contribute(Http, { csp: SIGN_IN_PAGE_CSP });
+		self.contribute(Http, { csp: SIGN_IN_PAGE_CSP, wraps: signOutWraps(() => jwtVerifier, endedSessions) });
 		self.contribute(PageHeadScripts, signedOutScript);
 	});
 });

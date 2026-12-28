@@ -1,9 +1,10 @@
 // The script every signed-out page runs in its head, for a visitor who came through Cloudflare Access. A page just
 // opened goes to the sign-in route, which signs them in and brings them back to it. A tab that was signed in until now
-// goes to Cloudflare's logout instead.
+// goes to Cloudflare's logout instead: its sign-in was ended from elsewhere (another device's list of sign-ins), which
+// would do nothing if the tab signed itself in again. Sign out itself never gets here (`sign-out.ts`).
 //
-// That tab was signed out, here or in another tab, and must not sign itself in again: with the Access session still
-// alive, signing out would do nothing.
+// It runs in the page since only the page knows it is signed out: Pi Roam keeps the sign-in in the browser's
+// `localStorage` and sends none with a page's request, so to the server signed in and signed out look alike.
 //
 // It goes only when the route answers this visitor's request (it refuses one without a valid Access token), so a
 // page reached another way stays as it is. Someone with no access stays on the route's page, which says whom to ask.

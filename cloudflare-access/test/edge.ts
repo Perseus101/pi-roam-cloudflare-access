@@ -47,11 +47,18 @@ export async function startEdge(key: SigningKey): Promise<Edge> {
 	const requests: string[] = [];
 	const sockets = new Set<Duplex>();
 	const server = createServer({ cert, key: privateKey });
+	// One token for the whole session, as Access keeps it in a cookie.
+	const tokens = new Map<string, string>();
+	const token = () => {
+		const kept = tokens.get(edge.email) ?? accessToken(key, { email: edge.email });
+		tokens.set(edge.email, kept);
+		return kept;
+	};
 	const forwarded = (req: IncomingMessage): IncomingHttpHeaders => ({
 		...req.headers,
 		"x-forwarded-for": "203.0.113.9",
 		"x-forwarded-proto": "https",
-		[CF_JWT_HEADER]: accessToken(key, { email: edge.email }),
+		[CF_JWT_HEADER]: token(),
 	});
 	const toPi = (req: IncomingMessage) =>
 		request({ host: "127.0.0.1", port: edge.piPort, path: req.url, method: req.method, headers: forwarded(req) });
@@ -79,6 +86,7 @@ export async function startEdge(key: SigningKey): Promise<Edge> {
 		if (req.url === ACCESS_LOGOUT) {
 			await sleep(edge.delays.logout);
 			edge.session = false;
+			tokens.clear();
 			res.setHeader("content-type", "text/html").end(`<title>Access</title><p>${LOGGED_OUT}</p>`);
 			return;
 		}

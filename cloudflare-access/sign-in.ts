@@ -2,30 +2,32 @@
 // in as the person who has that email, made at their first sign-in. A person starts without a role, so with no access:
 // they are told whom to ask, and sign in once someone gave them one.
 //
-// SECURITY: the token alone says who asks. It is verified at each request here (its signature, team, application and
-// expiry), only at a public host name (Pi Roam's Public address), and its email is read from it: Cloudflare's other
-// identity headers are unsigned and never read. Without a verifier everyone is refused.
+// Who asks is `accessOf`'s to say (`access.ts`); a session signed out of here signs no one in again.
 
 import { createHash } from "node:crypto";
 import { type Ctx, PI_WORKSPACE, SIGN_IN_STORAGE, until } from "@earendil-works/pi-roam/v1";
 import { type HttpRequest, type HttpResponse, People, RolePersons } from "@earendil-works/pi-roam/v1/server";
 import { SignInFlow, type SignInProvider, SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { extractJwt, type JwtVerifier } from "./jwt.ts";
+import { accessOf, type EndedSessions } from "./access.ts";
+import type { JwtVerifier } from "./jwt.ts";
 import { messages } from "./messages.ts";
 import { CLOUDFLARE_SIGN_IN_PROVIDER, SIGN_IN_ROUTE } from "./plugin.ts";
+import { ELANOR_CSS, MARKUP } from "./sign-in-page.generated.ts";
 
 /** The provider, verifying with what `verifier` answers at each request (`undefined`: none is loaded). */
-export function cloudflareSignIn(verifier: () => JwtVerifier | undefined): SignInProvider {
+export function cloudflareSignIn(verifier: () => JwtVerifier | undefined, ended: EndedSessions): SignInProvider {
+	const emailOf = (request: HttpRequest) => {
+		const access = accessOf(request, verifier());
+		return access === undefined || ended.has(access) ? undefined : access.email;
+	};
 	return {
 		name: CLOUDFLARE_SIGN_IN_PROVIDER,
 		title: messages.message("cloudflareSignIn"),
 		routes: {
 			"GET /": async (request) =>
-				verifiedEmail(request, verifier()) === undefined
-					? REFUSED
-					: { kind: "html", body: page(request.nonce), headers: NO_STORE },
+				emailOf(request) === undefined ? REFUSED : { kind: "html", body: page(request.nonce), headers: NO_STORE },
 			"POST /": async (request, ctx) => {
-				const email = verifiedEmail(request, verifier());
+				const email = emailOf(request);
 				return email === undefined ? REFUSED : signIn(email, request, ctx);
 			},
 		},
@@ -36,20 +38,6 @@ const REFUSED: HttpResponse = { kind: "error", status: 403 };
 
 /** Never cached: the answer depends on who asks. */
 const NO_STORE = { "Cache-Control": "no-store" } as const;
-
-/** The email in `request`'s Access token, lowercased; `undefined` when it proves none. */
-function verifiedEmail(request: HttpRequest, verify: JwtVerifier | undefined): string | undefined {
-	if (request.provenance.kind !== "remote" || verify === undefined) return undefined;
-	const token = extractJwt(request.headers);
-	if (token === null) return undefined;
-	try {
-		const { email } = verify(token);
-		// A service token names none.
-		return typeof email === "string" && email !== "" ? email.toLowerCase() : undefined;
-	} catch {
-		return undefined;
-	}
-}
 
 /**
  * Signs in the person who has `email`, made now when no one has it: their token, or, without a role, whom to ask (the
@@ -106,34 +94,52 @@ const SYSTEMS = [
 	[/\bLinux\b/, "Linux"],
 ] as const;
 
-const STYLE =
-	":root{color-scheme:light dark;font:400 1rem/1.5rem system-ui,sans-serif}" +
-	"body{box-sizing:border-box;display:grid;place-items:center;min-height:100vh;margin:0;padding:1.5rem}" +
-	"#status{max-width:28rem;margin:0;text-align:center}";
+/**
+ * Elanor's rules for the page's components, and what Pi Roam's page sets around them (`src/web/reset.css`, `page.css`):
+ * the canvas, and the brand's sans as the UI's font.
+ */
+const STYLE = `${ELANOR_CSS}
+:root{--semantic-font-family-ui:var(--primitive-font-family-sans-serif)}
+body{margin:0;background:var(--semantic-color-background-canvas)}
+main{box-sizing:border-box;padding-inline:var(--semantic-dimension-space-padding-medium)}
+[hidden]{display:none!important}`;
 
 /** What the page's CSP needs for `STYLE`: its hash. */
 export const SIGN_IN_PAGE_CSP: Readonly<Record<string, readonly string[]>> = {
 	"style-src": [`'sha256-${createHash("sha256").update(STYLE).digest("base64")}'`],
 };
 
-/** Where the owner's name goes in the no-access text: a character no name holds. */
-const OWNER = "\u0000";
+/** Where the chrome keeps the theme this browser chose (its `remembered-theme.ts`); without one, the system's. */
+const THEME_STORAGE = "pi.chrome.remembered-theme";
 
 /**
- * The page: its script (the response's `nonce`) posts to the route, keeps the token it answers and opens the page the
- * fragment's `route` names; without a token it says why. In English: no plugin of the page picks a language here.
+ * The page (`sign-in-page.tsx`): its script (the response's `nonce`) posts to the route, keeps the token it answers and
+ * opens the page the fragment's `route` names; without a token it shows why. In English: no plugin of the page picks a
+ * language here.
  */
 function page(nonce: string): string {
 	const text = (value: string) => JSON.stringify(value).replaceAll("<", "\\u003c");
 	return `<!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Pi Roam</title>
-<style>${STYLE}</style>
-<p id="status">${messages("signingIn")}</p>
 <script nonce="${nonce}">
-const status = document.getElementById("status");
+const theme = localStorage.getItem(${text(THEME_STORAGE)});
+if (theme === "light" || theme === "dark") document.documentElement.dataset.colorScheme = theme;
+</script>
+<link rel="stylesheet" href="/fonts/elanor/niphra-sans.css">
+<link rel="stylesheet" href="/tokens.css">
+<style>${STYLE}</style>
+</head>
+<body>
+${MARKUP}
+<script nonce="${nonce}">
+const show = (id) => {
+	for (const state of ["signing-in", "no-access", "failed"]) document.getElementById(state).hidden = state !== id;
+};
+for (const button of document.querySelectorAll("[data-again]")) button.addEventListener("click", () => location.reload());
 // The fragment is untrusted: only a path of this origin that a URL keeps as it is, and no service route.
 const target = () => {
 	const route = new URLSearchParams(location.hash.slice(1)).get("route");
@@ -149,11 +155,14 @@ fetch(${text(SIGN_IN_ROUTE)}, { method: "POST" })
 			localStorage.setItem(${text(SIGN_IN_STORAGE)}, answer.token);
 			location.replace(target());
 		} else if (answer?.refused === "no-access") {
-			status.textContent = ${text(messages("noAccess", OWNER))}.split(${text(OWNER)}).join(answer.owner);
+			document.getElementById("owner").textContent = answer.owner;
+			show("no-access");
 		} else {
-			status.textContent = ${text(messages("signInFailed"))};
+			show("failed");
 		}
 	});
 </script>
+</body>
+</html>
 `;
 }

@@ -71,6 +71,11 @@ describe("in a browser", { skip: BROWSER_SKIP }, () => {
 		browser = await Browser.start();
 		await browser.call("Security.setIgnoreCertificateErrors", { ignore: true });
 		await browser.size(DESKTOP);
+		// Every document the tab opens, in order.
+		await browser.call("Page.addScriptToEvaluateOnNewDocument", {
+			source: `if (window === top) sessionStorage.setItem("test.opened",
+				(sessionStorage.getItem("test.opened") ?? "") + location.pathname + " ");`,
+		});
 		// Not `open`, which waits for this very document: the page leaves it for the sign-in route.
 		await browser.call("Page.navigate", { url: edge.origin + path });
 		return browser;
@@ -81,13 +86,26 @@ describe("in a browser", { skip: BROWSER_SKIP }, () => {
 		while (!(await page.evaluate<boolean>(expression).catch(() => false))) await sleep(50);
 	}
 
+	/** Gives the person who has `email` a role. */
+	async function giveRole(email: string): Promise<void> {
+		const person = await server.host.root(async (ctx) => {
+			const flow = await ctx.get(SignInFlow, {});
+			return flow.personOf({ provider: CLOUDFLARE_SIGN_IN_PROVIDER, subject: email }, ctx);
+		}, context);
+		assert.ok(person !== null);
+		const things = await thingsStore(server.host, context);
+		const by = { kind: "manual" } as const;
+		const party = { kind: "person", person } as const;
+		await things.setRole({ workspace: things.pi, party, role: "viewer", source: by, by }, context);
+	}
+
 	/** Clicks the link or button labelled `label` once it is there. */
 	const press = (page: Browser, label: string) =>
 		eventually(
 			page,
 			`(() => {
 				const named = (e) => (e.getAttribute("aria-label") ?? e.innerText).trim() === ${JSON.stringify(label)};
-				const button = [...document.querySelectorAll("a, button")].find(named);
+				const button = [...document.querySelectorAll("a, button")].find((e) => named(e) && e.checkVisibility());
 				button?.click();
 				return button !== undefined;
 			})()`,
@@ -104,14 +122,26 @@ describe("in a browser", { skip: BROWSER_SKIP }, () => {
 
 	it("tells a newcomer whom to ask", async () => {
 		const page = await open("/", { email: "newcomer@example.com" });
-		await eventually(page, `document.body.innerText.includes("You have no access yet. Ask ")`);
+		await eventually(page, `document.body.innerText.includes("You have no access yet")`);
+		assert.match(await page.evaluate("document.body.innerText"), /Ask \S.* to give you a role/);
 		assert.equal(await page.evaluate(SIGNED_IN), false);
+		const styles = await page.evaluate(`(() => {
+			const button = [...document.querySelectorAll("button")].find((each) => each.checkVisibility());
+			return [getComputedStyle(document.querySelector("h1")).fontFamily, getComputedStyle(button).cursor];
+		})()`);
+		assert.match(String(styles), /Niphra Sans.*pointer/);
+		// Once they have a role, trying again lets them in.
+		await giveRole("newcomer@example.com");
+		await press(page, "Try again");
+		await eventually(page, `${SIGNED_IN} && location.pathname === "/"`);
 	});
 
 	for (const logout of [0, 1000]) {
 		it(`signs out to Cloudflare's logout page, answering in ${logout} ms`, async () => {
 			const page = await open("/", { logout });
+			await eventually(page, SIGNED_IN);
 			await press(page, "Ann, your settings");
+			await page.evaluate("sessionStorage.removeItem('test.opened')");
 			await press(page, "Sign out");
 			await eventually(page, `document.body.innerText.includes(${JSON.stringify(LOGGED_OUT)})`);
 			// It stays there.
@@ -119,6 +149,8 @@ describe("in a browser", { skip: BROWSER_SKIP }, () => {
 			assert.equal(await page.evaluate("location.pathname"), ACCESS_LOGOUT);
 			assert.equal(await page.evaluate(SIGNED_IN), false);
 			assert.equal(edge.session, false);
+			// No page of Pi between the two: it would flash.
+			assert.equal(await page.evaluate("sessionStorage.getItem('test.opened')"), `${ACCESS_LOGOUT} `);
 		});
 	}
 });
