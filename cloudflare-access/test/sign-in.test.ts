@@ -138,6 +138,7 @@ describe("signing in through Cloudflare Access", () => {
 
 	it("ignores the case of the email", async () => {
 		assert.equal(await signedInAs(server, await post(as("Ann@Example.com"))), ann);
+		assert.equal(await signedInAs(server, await post({ [CF_EMAIL_HEADER]: "ANN@example.com" })), ann);
 	});
 
 	it("gives no access to an unknown email, and makes no person for it", async () => {
@@ -175,17 +176,15 @@ describe("signing in through Cloudflare Access", () => {
 		assert.equal(answer.status, 403);
 	});
 
-	// Known bugs: these say what should happen, and fail until it does (a `todo` does not fail the run).
+	it("refuses an email header that is not the token's", async () => {
+		assertRefused(await post({ [CF_EMAIL_HEADER]: "bob@example.com" }));
+	});
 
-	it(
-		"refuses an email header that is not the token's",
-		{
-			todo: "verify() ignores the token's email, so any valid token signs in as whoever the header names",
-		},
-		async () => {
-			assertRefused(await post({ [CF_EMAIL_HEADER]: "bob@example.com" }));
-		},
-	);
+	it("refuses a token that names no email", async () => {
+		assertRefused(await post({ [CF_JWT_HEADER]: accessToken(key, { email: null }) }));
+	});
+
+	// Known bug: this says what should happen, and fails until it does (a `todo` does not fail the run).
 
 	it(
 		"signs in a browser at the public host name",

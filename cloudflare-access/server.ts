@@ -4,11 +4,11 @@
 // The JWT verifier is loaded at plugin startup from the configuration document and refreshed periodically.
 // If the verifier isn't loaded (no config, fetch failed), all relayed requests are rejected.
 
-import { contribute, defineFacet, sleep, withCancel, type Context } from "@earendil-works/pi-roam/v1";
+import { type Context, contribute, defineFacet, sleep, withCancel } from "@earendil-works/pi-roam/v1";
 import { Http, type HttpRelay, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { RelayedIdentities, SignInProviders } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { CloudflareAccessConfig } from "./contract.ts";
 import { CF_EMAIL_HEADER, CF_UUID_HEADER, CloudflareSignIn, cloudflareRelayedIdentities } from "./contract.server.ts";
+import { CloudflareAccessConfig } from "./contract.ts";
 import { createCloudflareJwtVerifier, extractJwt, type JwtVerifier } from "./jwt.ts";
 import { CLOUDFLARE_RELAY, cloudflareAccessPlugin } from "./plugin.ts";
 import { CloudflareConfigStore, serveConfigStore } from "./store.ts";
@@ -23,7 +23,8 @@ let jwtVerifier: JwtVerifier | undefined;
  * The Cloudflare Access relay: recognizes requests that carry a valid Cloudflare Access JWT
  * and authentication headers.
  *
- * SECURITY: Validates the JWT signature before trusting any identity headers.
+ * SECURITY: Validates the JWT before trusting any identity header, and requires the email header to name the
+ * token's own user: the header alone is unsigned, so a valid token must not vouch for someone else's email.
  * If the verifier isn't loaded, all requests are rejected.
  */
 class CloudflareAccessRelay implements HttpRelay {
@@ -38,8 +39,9 @@ class CloudflareAccessRelay implements HttpRelay {
 			return undefined; // Reject: no token or verifier not loaded
 		}
 
+		let claims: Record<string, unknown>;
 		try {
-			jwtVerifier(token); // Throws if invalid
+			claims = jwtVerifier(token); // Throws if invalid
 		} catch {
 			return undefined; // Reject: invalid JWT
 		}
@@ -48,6 +50,9 @@ class CloudflareAccessRelay implements HttpRelay {
 		const email = headers.get(CF_EMAIL_HEADER);
 		const uuid = headers.get(CF_UUID_HEADER);
 		if (email === null || uuid === null) return undefined;
+		if (typeof claims.email !== "string" || claims.email.toLowerCase() !== email.toLowerCase()) {
+			return undefined; // Reject: the header names someone the token was not issued to
+		}
 
 		// Use the Host header for the origin (Cloudflare preserves the public hostname)
 		const host = headers.get("host");

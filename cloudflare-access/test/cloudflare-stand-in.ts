@@ -20,7 +20,8 @@ export function signingKey(): SigningKey {
 }
 
 export interface TokenOptions {
-	readonly email?: string;
+	/** `null` for a token that names no email, as a service token's. */
+	readonly email?: string | null;
 	readonly issuer?: string;
 	readonly audience?: string;
 	/** Milliseconds; negative for a token that has expired. */
@@ -29,13 +30,14 @@ export interface TokenOptions {
 
 /** A token signed with `key`, valid for the test team and audience unless `options` say otherwise. */
 export function accessToken(key: SigningKey, options: TokenOptions = {}): string {
+	const email = options.email === undefined ? "ann@example.com" : options.email;
 	return createSigner({
 		key: key.privateKeyPem,
 		algorithm: "RS256",
 		iss: options.issuer ?? TEAM_DOMAIN,
 		aud: options.audience ?? AUDIENCE,
 		expiresIn: options.expiresIn ?? 3_600_000,
-	})({ email: options.email ?? "ann@example.com", sub: "user-uuid" });
+	})({ ...(email === null ? {} : { email }), sub: "user-uuid" });
 }
 
 /**
