@@ -1,16 +1,18 @@
-// The Cloudflare Access plugin on the server: contributes the relay that verifies Cloudflare's
-// authentication headers, and the relayed identities source that maps them to Pi Roam persons.
+// The Cloudflare Access plugin on the server: contributes the sign-in provider that signs in whom Cloudflare Access
+// authenticated (`sign-in.ts`), signs them out of Access too (`sign-out.ts`), and serves its configuration.
 //
 // The JWT verifier is loaded at plugin startup from the configuration document and refreshed periodically.
-// If the verifier isn't loaded (no config, fetch failed), all relayed requests are rejected.
+// If the verifier isn't loaded (no config, fetch failed), the provider refuses everyone.
 
 import { type Context, contribute, defineFacet, sleep, withCancel } from "@earendil-works/pi-roam/v1";
-import { Http, type HttpRelay, PageHeadScripts, thingServer } from "@earendil-works/pi-roam/v1/server";
-import { RelayedIdentities, SignInProviders } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { CF_EMAIL_HEADER, CloudflareSignIn, cloudflareRelayedIdentities } from "./contract.server.ts";
+import { Http, PageHeadScripts, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { SignInProviders } from "@earendil-works/pi-roam/v1/server/sign-in";
+import { EndedSessions } from "./access.ts";
 import { CloudflareAccessConfig } from "./contract.ts";
-import { createCloudflareJwtVerifier, extractJwt, type JwtVerifier } from "./jwt.ts";
-import { CLOUDFLARE_RELAY, cloudflareAccessPlugin } from "./plugin.ts";
+import { createCloudflareJwtVerifier, type JwtVerifier } from "./jwt.ts";
+import { cloudflareAccessPlugin } from "./plugin.ts";
+import { cloudflareSignIn, SIGN_IN_PAGE_CSP } from "./sign-in.ts";
+import { signOutWraps } from "./sign-out.ts";
 import { signedOutScript } from "./signed-out.ts";
 import { CloudflareConfigStore, serveConfigStore } from "./store.ts";
 
@@ -20,53 +22,8 @@ const REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 /** The JWT verifier, loaded at plugin startup. Undefined if not yet loaded or config missing. */
 let jwtVerifier: JwtVerifier | undefined;
 
-/**
- * The public origin the browser is at, from `X-Forwarded-Host`; `undefined` without one that is a plain host name.
- */
-function publicOrigin(headers: Headers): string | undefined {
-	const host = headers.get("x-forwarded-host");
-	if (host === null) return undefined;
-	const origin = `https://${host.toLowerCase()}`;
-	return URL.canParse(origin) && new URL(origin).origin === origin ? origin : undefined;
-}
-
-/**
- * The Cloudflare Access relay: recognizes requests that carry a valid Cloudflare Access JWT
- * and authentication headers.
- *
- * SECURITY: Validates the JWT and checks the claimed email matches the `CF_EMAIL_HEADER` value.
- * If the verifier isn't loaded, all requests are rejected.
- */
-class CloudflareAccessRelay implements HttpRelay {
-	readonly name = CLOUDFLARE_RELAY;
-
-	verify(request: Request): { readonly origin: string; readonly framer?: string } | undefined {
-		const headers = request.headers;
-
-		// Extract and validate the JWT
-		const token = extractJwt(headers);
-		if (token === null || jwtVerifier === undefined) {
-			return undefined; // Reject: no token or verifier not loaded
-		}
-
-		let claims: Record<string, unknown>;
-		try {
-			claims = jwtVerifier(token); // Throws if invalid
-		} catch {
-			return undefined; // Reject: invalid JWT
-		}
-
-		// JWT is valid — now check the identity header
-		const email = headers.get(CF_EMAIL_HEADER);
-		if (email === null) return undefined;
-		if (typeof claims.email !== "string" || claims.email.toLowerCase() !== email.toLowerCase()) {
-			return undefined; // Reject: the header names someone the token was not issued to
-		}
-
-		const origin = publicOrigin(headers);
-		return origin === undefined ? undefined : { origin };
-	}
-}
+/** The Access sessions signed out of here. */
+const endedSessions = new EndedSessions();
 
 export default defineFacet((host) => {
 	serveConfigStore(host);
@@ -142,16 +99,13 @@ export default defineFacet((host) => {
 		},
 	});
 
-	// Contribute the relay so Chord admits Cloudflare-forwarded requests
-	contribute(host, cloudflareAccessPlugin.id("relay"), (self) => {
-		const relay = new CloudflareAccessRelay();
-		self.contribute(Http, { relays: [relay] });
-	});
-
-	// Contribute the sign-in provider, the relayed identities and the script that takes signed-out pages to the route
+	// Contribute the sign-in provider, the script that takes signed-out pages to it, and the sign-out
 	contribute(host, cloudflareAccessPlugin.id("sign-in"), (self) => {
-		self.contribute(SignInProviders, CloudflareSignIn);
-		self.contribute(RelayedIdentities, cloudflareRelayedIdentities());
+		self.contribute(
+			SignInProviders,
+			cloudflareSignIn(() => jwtVerifier, endedSessions),
+		);
+		self.contribute(Http, { csp: SIGN_IN_PAGE_CSP, wraps: signOutWraps(() => jwtVerifier, endedSessions) });
 		self.contribute(PageHeadScripts, signedOutScript);
 	});
 });
