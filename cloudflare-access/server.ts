@@ -1,10 +1,10 @@
 // The Cloudflare Access plugin on the server: contributes the relay that verifies Cloudflare's
 // authentication headers, and the relayed identities source that maps them to Pi Roam persons.
 //
-// The JWT verifier is loaded at plugin startup from the configuration document.
+// The JWT verifier is loaded at plugin startup from the configuration document and refreshed periodically.
 // If the verifier isn't loaded (no config, fetch failed), all relayed requests are rejected.
 
-import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
+import { contribute, defineFacet, sleep, withCancel, type Context } from "@earendil-works/pi-roam/v1";
 import { Http, type HttpRelay, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { RelayedIdentities, SignInProviders } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { CloudflareAccessConfig } from "./contract.ts";
@@ -12,6 +12,9 @@ import { CF_EMAIL_HEADER, CF_UUID_HEADER, CloudflareSignIn, cloudflareRelayedIde
 import { createCloudflareJwtVerifier, extractJwt, type JwtVerifier } from "./jwt.ts";
 import { CLOUDFLARE_RELAY, cloudflareAccessPlugin } from "./plugin.ts";
 import { CloudflareConfigStore, serveConfigStore } from "./store.ts";
+
+/** How often to refresh the JWT verifier (1 hour). Cloudflare rotates keys periodically. */
+const REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 
 /** The JWT verifier, loaded at plugin startup. Undefined if not yet loaded or config missing. */
 let jwtVerifier: JwtVerifier | undefined;
@@ -59,7 +62,7 @@ class CloudflareAccessRelay implements HttpRelay {
 export default defineFacet((host) => {
 	serveConfigStore(host);
 
-	// Load the JWT verifier at startup from the configuration
+	// The verifier loader: loads the JWT verifier at startup and refreshes it periodically
 	const VerifierLoader = cloudflareAccessPlugin.local("verifier-loader", {
 		version: 1,
 		params: {},
@@ -67,7 +70,8 @@ export default defineFacet((host) => {
 	});
 	host.serve(VerifierLoader, (_params, self) => {
 		const store = self.get(CloudflareConfigStore, {});
-		self.onLive(async (_ctx) => {
+
+		const loadVerifier = async () => {
 			const teamDomain = store.teamDomain.value;
 			const audience = store.audience.value;
 			console.log(`[Cloudflare Access] Verifier loader: teamDomain="${teamDomain}", audience="${audience}"`);
@@ -82,8 +86,39 @@ export default defineFacet((host) => {
 			} else {
 				console.log("[Cloudflare Access] Config values are empty - verifier not created");
 			}
+		};
+
+		self.onLive(async (ctx) => {
+			// Initial load
+			await loadVerifier();
+			// The schedule: waits for the refresh interval and reloads the verifier
+			await schedule(ctx);
 		});
+
+		/** The schedule: waits for the refresh interval; reloads the verifier when due. */
+		const schedule = async (ctx: Context): Promise<never> => {
+			for (;;) {
+				const waiting = withCancel(ctx);
+				try {
+					await sleep(REFRESH_INTERVAL_MS, waiting.context);
+				} catch (error) {
+					ctx.abortSignal?.throwIfAborted();
+					if (!waiting.context.abortSignal?.aborted) throw error;
+					continue;
+				}
+				// Reload the verifier to pick up rotated keys
+				console.log("[Cloudflare Access] Refreshing JWT verifier (periodic refresh)");
+				await loadVerifier();
+			}
+		};
+
 		return {};
+	});
+
+	// The verifier loader's schedule runs from the start, not once something asks for it:
+	// the reference keeps its object live.
+	contribute(host, cloudflareAccessPlugin.id("verifier-run"), (self) => {
+		self.get(VerifierLoader, {});
 	});
 
 	// Register the thing server for CloudflareAccessConfig
