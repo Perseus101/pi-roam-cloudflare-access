@@ -5,10 +5,7 @@ import type { HttpRequest } from "@earendil-works/pi-roam/v1/server";
 import type { RelayedIdentity, RelayedIdentitySource, SignInProvider } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { CLOUDFLARE_RELAY, CLOUDFLARE_SIGN_IN_PROVIDER } from "./plugin.ts";
 
-/**
- * The header Cloudflare Access names the authenticated user's email in. The only identity header it documents besides
- * the JWT, and unsigned: the relay admits a request only when it matches the JWT's email.
- */
+// The Cloudflare Access headers Cloudflare adds to authenticated requests
 export const CF_EMAIL_HEADER = "cf-access-authenticated-user-email";
 
 /**
@@ -22,8 +19,7 @@ export const CloudflareSignIn: SignInProvider = {
 };
 
 /**
- * Who stands behind `request`: the user its email header names, on a request this plugin's relay verified (its JWT
- * is valid and issued to that email); no one on any other.
+ * Extract the user's `RelayedIdentity` from the Cloudflare Access headers
  */
 export function cloudflareIdentityOf(request: HttpRequest): RelayedIdentity | undefined {
 	// Only respond to requests that Cloudflare verified (provenance kind "relayed")
@@ -54,7 +50,7 @@ export function cloudflareRelayedIdentities(): RelayedIdentitySource {
 	return {
 		relay: CLOUDFLARE_RELAY,
 		route: CLOUDFLARE_SIGN_IN_PROVIDER,
-		leave: "/_pi-roam/sign-in/cloudflare/",
+		leave: "/cdn-cgi/access/logout",
 		identityOf: cloudflareIdentityOf,
 		joined: async () => {
 			console.log("[Cloudflare Access] Joined");
