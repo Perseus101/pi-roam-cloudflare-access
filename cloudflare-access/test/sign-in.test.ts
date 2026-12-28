@@ -5,11 +5,10 @@ import assert from "node:assert/strict";
 import { request } from "node:http";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context, defineFacet, type PersonId } from "@earendil-works/pi-roam/v1";
-import { Http } from "@earendil-works/pi-roam/v1/server";
+import { BACKGROUND_CONTEXT as context, INVITE_PATH, type PersonId } from "@earendil-works/pi-roam/v1";
 import { SignInFlow, SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { person, type TestServer, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
-import { CF_EMAIL_HEADER, CF_UUID_HEADER } from "../contract.server.ts";
+import { CF_EMAIL_HEADER } from "../contract.server.ts";
 import { CF_JWT_HEADER } from "../jwt.ts";
 import { CLOUDFLARE_SIGN_IN_PROVIDER } from "../plugin.ts";
 import { CloudflareConfigStore } from "../store.ts";
@@ -18,29 +17,34 @@ import { type StagedPlugin, stagePlugin } from "./staged-plugin.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const PUBLIC_HOST = "piroam.example.com";
+const SIGN_IN_PATH = `/_pi-roam/sign-in/${CLOUDFLARE_SIGN_IN_PROVIDER}/`;
 const key = signingKey();
 
 type Headers = Readonly<Record<string, string | undefined>>;
 type Answer = { readonly status: number | undefined; readonly body: string };
 
-/** The headers of Ann's request as the tunnel forwards it, with `changes` (`undefined` leaves one out). */
+/**
+ * The headers of the request Ann's browser posts at the public host name, as cloudflared forwards it with
+ * `httpHostHeader: localhost:<port>`; with `changes` (`undefined` leaves one out).
+ */
 function forwarded(server: TestServer, changes: Headers = {}): Headers {
 	return {
 		host: `localhost:${server.port}`,
+		origin: `https://${PUBLIC_HOST}`,
+		"sec-fetch-site": "same-origin",
 		"x-forwarded-for": "203.0.113.9",
+		"x-forwarded-host": PUBLIC_HOST,
 		"x-forwarded-proto": "https",
 		[CF_JWT_HEADER]: accessToken(key),
 		[CF_EMAIL_HEADER]: "ann@example.com",
-		[CF_UUID_HEADER]: "user-uuid",
 		...changes,
 	};
 }
 
-/** Posts to the plugin's sign-in route. `node:http`, since `fetch` sends no `Host` of the caller's. */
-function postSignIn(server: TestServer, headers: Headers): Promise<Answer> {
+/** Posts to `path`, the plugin's sign-in route by default. `node:http`, since `fetch` sends no `Host` of the caller's. */
+function post(server: TestServer, headers: Headers, path = SIGN_IN_PATH, sentBody = ""): Promise<Answer> {
 	const sent = Object.fromEntries(Object.entries(headers).filter(([, value]) => value !== undefined));
 	return new Promise((resolve, reject) => {
-		const path = `/_pi-roam/sign-in/${CLOUDFLARE_SIGN_IN_PROVIDER}/`;
 		const req = request({ host: "127.0.0.1", port: server.port, path, method: "POST", headers: sent }, (res) => {
 			let body = "";
 			res.setEncoding("utf8");
@@ -51,7 +55,7 @@ function postSignIn(server: TestServer, headers: Headers): Promise<Answer> {
 			res.on("error", reject);
 		});
 		req.on("error", reject);
-		req.end();
+		req.end(sentBody);
 	});
 }
 
@@ -96,9 +100,6 @@ async function personWith(server: TestServer, name: string, email: string, role:
 	return made.person;
 }
 
-/** The public address's allowed host, as an owner lists it in Settings. */
-const publicAddress = defineFacet((_host, self) => self.contribute(Http, { hosts: [PUBLIC_HOST] }));
-
 describe("signing in through Cloudflare Access", () => {
 	let plugin: StagedPlugin;
 	let server: TestServer;
@@ -109,8 +110,7 @@ describe("signing in through Cloudflare Access", () => {
 	before(async () => {
 		restoreFetch = stubCerts(() => Response.json({ keys: [key.jwk] }));
 		plugin = await stagePlugin(ROOT);
-		const options = { plugins: [plugin.dir], facets: [{ name: "test.public-address", facet: publicAddress }] };
-		server = await testServer(options, context);
+		server = await testServer({ plugins: [plugin.dir] }, context);
 		ann = await personWith(server, "Ann", "ann@example.com", true);
 		bob = await personWith(server, "Bob", "bob@example.com", true);
 		await personWith(server, "Carol", "carol@example.com", false);
@@ -123,7 +123,7 @@ describe("signing in through Cloudflare Access", () => {
 		restoreFetch();
 	});
 
-	const post = (changes?: Headers) => postSignIn(server, forwarded(server, changes));
+	const signIn = (changes?: Headers) => post(server, forwarded(server, changes));
 
 	/** The changes that make the request another person's, token and header alike. */
 	const as = (email: string): Headers => ({
@@ -132,24 +132,24 @@ describe("signing in through Cloudflare Access", () => {
 	});
 
 	it("signs in the person who has the identity", async () => {
-		assert.equal(await signedInAs(server, await post()), ann);
-		assert.equal(await signedInAs(server, await post(as("bob@example.com"))), bob);
+		assert.equal(await signedInAs(server, await signIn()), ann);
+		assert.equal(await signedInAs(server, await signIn(as("bob@example.com"))), bob);
 	});
 
 	it("ignores the case of the email", async () => {
-		assert.equal(await signedInAs(server, await post(as("Ann@Example.com"))), ann);
-		assert.equal(await signedInAs(server, await post({ [CF_EMAIL_HEADER]: "ANN@example.com" })), ann);
+		assert.equal(await signedInAs(server, await signIn(as("Ann@Example.com"))), ann);
+		assert.equal(await signedInAs(server, await signIn({ [CF_EMAIL_HEADER]: "ANN@example.com" })), ann);
 	});
 
 	it("gives no access to an unknown email, and makes no person for it", async () => {
 		const persons = async () => (await (await thingsStore(server.host, context)).persons(context)).length;
 		const count = await persons();
-		assertNoAccess(await post(as("stranger@example.com")));
+		assertNoAccess(await signIn(as("stranger@example.com")));
 		assert.equal(await persons(), count);
 	});
 
 	it("gives no access to a person without a role", async () => {
-		assertNoAccess(await post(as("carol@example.com")));
+		assertNoAccess(await signIn(as("carol@example.com")));
 	});
 
 	const badTokens: Readonly<Record<string, () => string | undefined>> = {
@@ -162,40 +162,65 @@ describe("signing in through Cloudflare Access", () => {
 	};
 	for (const [name, token] of Object.entries(badTokens)) {
 		it(`refuses ${name}, whatever the identity headers say`, async () => {
-			assertRefused(await post({ [CF_JWT_HEADER]: token() }));
+			assertRefused(await signIn({ [CF_JWT_HEADER]: token() }));
 		});
 	}
 
-	it("refuses a request without the identity headers", async () => {
-		assertRefused(await post({ [CF_EMAIL_HEADER]: undefined }));
-		assertRefused(await post({ [CF_UUID_HEADER]: undefined }));
+	it("refuses a request without the email header", async () => {
+		assertRefused(await signIn({ [CF_EMAIL_HEADER]: undefined }));
 	});
 
 	it("signs no one in on a request that was not forwarded", async () => {
-		const answer = await post({ "x-forwarded-for": undefined, "x-forwarded-proto": undefined });
+		const answer = await signIn({
+			origin: undefined,
+			"x-forwarded-for": undefined,
+			"x-forwarded-host": undefined,
+			"x-forwarded-proto": undefined,
+		});
 		assert.equal(answer.status, 403);
 	});
 
 	it("refuses an email header that is not the token's", async () => {
-		assertRefused(await post({ [CF_EMAIL_HEADER]: "bob@example.com" }));
+		assertRefused(await signIn({ [CF_EMAIL_HEADER]: "bob@example.com" }));
 	});
 
 	it("refuses a token that names no email", async () => {
-		assertRefused(await post({ [CF_JWT_HEADER]: accessToken(key, { email: null }) }));
+		assertRefused(await signIn({ [CF_JWT_HEADER]: accessToken(key, { email: null }) }));
 	});
 
-	// Known bug: this says what should happen, and fails until it does (a `todo` does not fail the run).
+	it("gives an invited newcomer their Cloudflare identity, so they sign in from then on", async () => {
+		const things = await thingsStore(server.host, context);
+		const by = { kind: "manual" } as const;
+		const { link } = await things.createInvite({ workspace: things.pi, role: "viewer", by }, context);
+		const headers = forwarded(server, { ...as("dave@example.com"), "content-type": "application/json" });
+		const joined = await post(server, headers, INVITE_PATH, JSON.stringify({ token: link, name: "Dave" }));
+		const dave = await signedInAs(server, joined);
+		assert.equal((await things.person(dave, context))?.name, "Dave");
+		assert.equal(await signedInAs(server, await signIn(as("dave@example.com"))), dave);
+	});
 
-	it(
-		"signs in a browser at the public host name",
-		{
-			todo: "Pi Roam asks relays only about loopback hosts, so the relay never sees a request with the public Host",
-		},
-		async () => {
-			const browser = { host: PUBLIC_HOST, origin: `https://${PUBLIC_HOST}`, "sec-fetch-site": "same-origin" };
-			assert.equal(await signedInAs(server, await post(browser)), ann);
-		},
-	);
+	it("honours the token for its own person alone", async () => {
+		const { token } = JSON.parse((await signIn()).body);
+		const authorization = `Bearer ${token}`;
+		const signOut = (changes: Headers) =>
+			post(server, forwarded(server, { authorization, ...changes }), "/_pi-roam/sign-out");
+		assert.equal((await signOut(as("bob@example.com"))).status, 401);
+		assert.equal((await signOut({})).status, 200);
+	});
+
+	it("refuses a page of another origin", async () => {
+		assertRefused(await signIn({ origin: "https://evil.example.com", "sec-fetch-site": "cross-site" }));
+		assertRefused(await signIn({ origin: "https://evil.example.com" }));
+	});
+
+	it("refuses a request that names no usable public host", async () => {
+		for (const host of [undefined, "", "a.example.com, b.example.com", "piroam.example.com/path", "user@example.com"])
+			assertRefused(await signIn({ origin: undefined, "sec-fetch-site": undefined, "x-forwarded-host": host }));
+	});
+
+	it("refuses the public name as Host: the tunnel has to rewrite it", async () => {
+		assertRefused(await signIn({ host: PUBLIC_HOST }));
+	});
 
 	it("reported no errors", () => {
 		assert.deepEqual(server.errors, []);
@@ -218,7 +243,7 @@ describe("without a verifier", () => {
 	});
 
 	it("refuses everyone until it is configured", async () => {
-		assertRefused(await postSignIn(server, forwarded(server)));
+		assertRefused(await post(server, forwarded(server)));
 	});
 
 	it("starts, and refuses everyone, when Cloudflare's keys can't be fetched", async (t) => {
@@ -226,7 +251,7 @@ describe("without a verifier", () => {
 		const restore = stubCerts(() => new Response("down", { status: 503 }));
 		try {
 			server = await configured(server);
-			assertRefused(await postSignIn(server, forwarded(server)));
+			assertRefused(await post(server, forwarded(server)));
 			assert.match(String(logged.mock.calls[0]?.arguments[1]), /503/);
 		} finally {
 			restore();
