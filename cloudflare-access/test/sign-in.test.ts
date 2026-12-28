@@ -153,7 +153,8 @@ describe("signing in through Cloudflare Access", () => {
 		assert.equal(await signedInAs(server, await signIn({ [EMAIL_HEADER]: undefined })), ann);
 	});
 
-	it("makes a newcomer a person once, with no access until they get a role", async () => {
+	it("makes a newcomer a person once, with no access until they get a role", async (t) => {
+		const logged = t.mock.method(console, "log", () => {});
 		const email = "dave@example.com";
 		const things = await thingsStore(server.host, context);
 		const count = (await things.persons(context)).length;
@@ -177,6 +178,12 @@ describe("signing in through Cloudflare Access", () => {
 		const party = { kind: "person", person: dave } as const;
 		await things.setRole({ workspace: things.pi, party, role: "viewer", source: by, by }, context);
 		assert.equal(await signedInAs(server, await signIn(as(email))), dave);
+		// Logged when made, and at no sign-in after.
+		const lines = logged.mock.calls.map((call) => String(call.arguments[0]));
+		const created = lines.filter((line) => line.endsWith(` [Cloudflare Access] New person ${dave} created`));
+		assert.equal(created.length, 1);
+		assert.match(created[0] ?? "", /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z /);
+		assert.ok(!lines.some((line) => line.includes(email)), "no email is logged");
 	});
 
 	it("makes one person of two first sign-ins at once", async () => {
@@ -289,7 +296,10 @@ describe("without a verifier", () => {
 		try {
 			server = await configured(server);
 			assertRefused(await send(server, "POST", SIGN_IN_ROUTE, forwarded()));
-			assert.match(String(logged.mock.calls[0]?.arguments[1]), /503/);
+			assert.match(
+				String(logged.mock.calls[0]?.arguments[0]),
+				/Z \[Cloudflare Access\] Failed to load JWT verifier: .*503/,
+			);
 		} finally {
 			restore();
 		}

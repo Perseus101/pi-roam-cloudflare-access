@@ -10,6 +10,7 @@ import { type HttpRequest, type HttpResponse, People, RolePersons } from "@earen
 import { SignInFlow, type SignInProvider, SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { accessOf, type EndedSessions } from "./access.ts";
 import type { JwtVerifier } from "./jwt.ts";
+import { log } from "./log.ts";
 import { messages } from "./messages.ts";
 import { CLOUDFLARE_SIGN_IN_PROVIDER, SIGN_IN_ROUTE } from "./plugin.ts";
 
@@ -44,6 +45,7 @@ const NO_STORE = { "Cache-Control": "no-store" } as const;
  */
 async function signIn(email: string, request: HttpRequest, ctx: Ctx): Promise<HttpResponse> {
 	const flow = await ctx.get(SignInFlow, {});
+	const known = await flow.personOf({ provider: CLOUDFLARE_SIGN_IN_PROVIDER, subject: email }, ctx);
 	const done = await flow.complete(
 		{
 			provider: CLOUDFLARE_SIGN_IN_PROVIDER,
@@ -58,6 +60,7 @@ async function signIn(email: string, request: HttpRequest, ctx: Ctx): Promise<Ht
 	// Removed at this very moment.
 	if (done.kind !== "signed-in") return REFUSED;
 	const { person, issued } = done;
+	if (known === null) log(`New person ${person} created`);
 	const roles = await ctx.get(RolePersons, { workspace: PI_WORKSPACE });
 	if ((await until(roles.persons, () => true, ctx)).includes(person)) {
 		return { kind: "json", value: { token: issued.token }, headers: NO_STORE };
