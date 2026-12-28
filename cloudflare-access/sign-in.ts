@@ -12,7 +12,6 @@ import { accessOf, type EndedSessions } from "./access.ts";
 import type { JwtVerifier } from "./jwt.ts";
 import { messages } from "./messages.ts";
 import { CLOUDFLARE_SIGN_IN_PROVIDER, SIGN_IN_ROUTE } from "./plugin.ts";
-import { ELANOR_CSS, MARKUP } from "./sign-in-page.generated.ts";
 
 /** The provider, verifying with what `verifier` answers at each request (`undefined`: none is loaded). */
 export function cloudflareSignIn(verifier: () => JwtVerifier | undefined, ended: EndedSessions): SignInProvider {
@@ -95,25 +94,38 @@ const SYSTEMS = [
 ] as const;
 
 /**
- * Elanor's rules for the page's components, and what Pi Roam's page sets around them (`src/web/reset.css`, `page.css`):
- * the canvas, and the brand's sans as the UI's font.
+ * The page's look, as Pi Roam's own sign-in pages (`link-page.ts`, `relayed.ts` of its sign-in plugin): centred on the
+ * canvas, in the brand's sans and tokens, the button as Elanor's primary one.
  */
-const STYLE = `${ELANOR_CSS}
+const STYLE = `
 :root{--semantic-font-family-ui:var(--primitive-font-family-sans-serif)}
-body{margin:0;background:var(--semantic-color-background-canvas)}
-main{box-sizing:border-box;padding-inline:var(--semantic-dimension-space-padding-medium)}
-[hidden]{display:none!important}`;
+body{box-sizing:border-box;display:grid;place-items:center;min-height:100vh;min-height:100dvh;margin:0;padding:1.5rem;
+background:var(--semantic-color-background-canvas);color:var(--semantic-color-text-primary);
+font:var(--semantic-typography-ui-primary)}
+main{max-width:28rem;text-align:center;overflow-wrap:anywhere}
+h1{margin:0;font:var(--semantic-typography-heading-app-4)}
+p{margin:var(--semantic-dimension-space-gap-small) 0 0}
+button{margin-block-start:var(--semantic-dimension-space-gap-large);min-block-size:var(--semantic-dimension-size-large);
+padding-inline:var(--semantic-dimension-space-control-padding-inline-small);border:0;cursor:pointer;
+border-radius:var(--semantic-dimension-radius-small);background:var(--semantic-color-background-fill-primary);
+color:var(--semantic-color-text-on-primary-fill);font:var(--semantic-typography-ui-primary)}
+button:hover{background:var(--semantic-color-background-fill-primary-hover)}
+button:focus-visible{outline:var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo)}
+[hidden]{display:none}`;
 
 /** What the page's CSP needs for `STYLE`: its hash. */
 export const SIGN_IN_PAGE_CSP: Readonly<Record<string, readonly string[]>> = {
 	"style-src": [`'sha256-${createHash("sha256").update(STYLE).digest("base64")}'`],
 };
 
+/** Where the owner's name goes in the no-access text: a character no name holds. */
+const OWNER = "\u0000";
+
 /** Where the chrome keeps the theme this browser chose (its `remembered-theme.ts`); without one, the system's. */
 const THEME_STORAGE = "pi.chrome.remembered-theme";
 
 /**
- * The page (`sign-in-page.tsx`): its script (the response's `nonce`) posts to the route, keeps the token it answers and
+ * The page: its script (the response's `nonce`) posts to the route, keeps the token it answers and
  * opens the page the fragment's `route` names; without a token it shows why. In English: no plugin of the page picks a
  * language here.
  */
@@ -134,12 +146,19 @@ if (theme === "light" || theme === "dark") document.documentElement.dataset.colo
 <style>${STYLE}</style>
 </head>
 <body>
-${MARKUP}
+<main>
+<h1 id="title">${messages("signingIn")}</h1>
+<p id="hint" hidden></p>
+<button id="again" type="button" hidden>${messages("tryAgain")}</button>
+</main>
 <script nonce="${nonce}">
-const show = (id) => {
-	for (const state of ["signing-in", "no-access", "failed"]) document.getElementById(state).hidden = state !== id;
+const element = (id) => document.getElementById(id);
+const show = (title, hint) => {
+	element("title").textContent = title;
+	element("hint").textContent = hint;
+	element("hint").hidden = element("again").hidden = false;
 };
-for (const button of document.querySelectorAll("[data-again]")) button.addEventListener("click", () => location.reload());
+element("again").addEventListener("click", () => location.reload());
 // The fragment is untrusted: only a path of this origin that a URL keeps as it is, and no service route.
 const target = () => {
 	const route = new URLSearchParams(location.hash.slice(1)).get("route");
@@ -155,10 +174,9 @@ fetch(${text(SIGN_IN_ROUTE)}, { method: "POST" })
 			localStorage.setItem(${text(SIGN_IN_STORAGE)}, answer.token);
 			location.replace(target());
 		} else if (answer?.refused === "no-access") {
-			document.getElementById("owner").textContent = answer.owner;
-			show("no-access");
+			show(${text(messages("noAccessTitle"))}, ${text(messages("noAccess", OWNER))}.split(${text(OWNER)}).join(answer.owner));
 		} else {
-			show("failed");
+			show(${text(messages("signInFailedTitle"))}, ${text(messages("signInFailed"))});
 		}
 	});
 </script>

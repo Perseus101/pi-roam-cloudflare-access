@@ -51,8 +51,6 @@ one in. A sign-in ended from elsewhere (another device) sends its tabs to the lo
 ## Components
 
 - **`sign-in.ts`**: the `SignInProvider`, its page and its route
-- **`sign-in-page.tsx`**: what that page shows, in Elanor's components; `npm run render` renders it to
-  `sign-in-page.generated.ts`, since Pi Roam runs no plugin's page code before a sign-in
 - **`signed-out.ts`**: the script that takes signed-out pages to the route. The page has to do it: Pi Roam keeps a sign-in
   in `localStorage`, so the server can't tell from a page's request whether the browser is signed in
 - **`sign-out.ts`**: signs out of Cloudflare Access with Pi Roam's own Sign out
