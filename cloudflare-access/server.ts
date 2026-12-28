@@ -4,12 +4,13 @@
 // The JWT verifier is loaded at plugin startup from the configuration document and refreshed periodically.
 // If the verifier isn't loaded (no config, fetch failed), the provider refuses everyone.
 
-import { type Context, contribute, defineFacet, sleep, withCancel } from "@earendil-works/pi-roam/v1";
+import { type Context, contribute, defineFacet, reportError, sleep, withCancel } from "@earendil-works/pi-roam/v1";
 import { Http, PageHeadScripts, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { SignInProviders } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { EndedSessions } from "./access.ts";
 import { CloudflareAccessConfig } from "./contract.ts";
 import { createCloudflareJwtVerifier, type JwtVerifier } from "./jwt.ts";
+import { LOG_TAG, log } from "./log.ts";
 import { cloudflareAccessPlugin } from "./plugin.ts";
 import { cloudflareSignIn, SIGN_IN_PAGE_CSP } from "./sign-in.ts";
 import { signOutWraps } from "./sign-out.ts";
@@ -37,26 +38,25 @@ export default defineFacet((host) => {
 	host.serve(VerifierLoader, (_params, self) => {
 		const store = self.get(CloudflareConfigStore, {});
 
-		const loadVerifier = async () => {
+		const loadVerifier = async (ctx: Context) => {
 			const teamDomain = store.teamDomain.value;
 			const audience = store.audience.value;
-			console.log(`[Cloudflare Access] Verifier loader: teamDomain="${teamDomain}", audience="${audience}"`);
 			if (teamDomain && audience) {
 				try {
 					jwtVerifier = await createCloudflareJwtVerifier({ teamDomain, audience });
-					console.log(`[Cloudflare Access] JWT verifier created successfully for ${teamDomain}`);
 				} catch (error) {
-					console.error("Cloudflare Access: failed to load JWT verifier:", error);
+					reportError(`${LOG_TAG} Failed to load JWT verifier`, error, ctx);
 					jwtVerifier = undefined;
 				}
 			} else {
-				console.log("[Cloudflare Access] Config values are empty - verifier not created");
+				log("Config values are empty - verifier not created");
 			}
 		};
 
 		self.onLive(async (ctx) => {
 			// Initial load
-			await loadVerifier();
+			log("Loading Cloudflare Certificates...");
+			await loadVerifier(ctx);
 			// The schedule: waits for the refresh interval and reloads the verifier
 			await schedule(ctx);
 		});
@@ -73,8 +73,8 @@ export default defineFacet((host) => {
 					continue;
 				}
 				// Reload the verifier to pick up rotated keys
-				console.log("[Cloudflare Access] Refreshing JWT verifier (periodic refresh)");
-				await loadVerifier();
+				log("Refreshing JWT verifier (periodic refresh)");
+				await loadVerifier(ctx);
 			}
 		};
 
